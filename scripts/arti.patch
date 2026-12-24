@@ -1,0 +1,734 @@
+diff -ruN a/src/ubarcodes.pas b/src/ubarcodes.pas
+--- a/src/ubarcodes.pas	2026-12-24 14:47:05.758016850 +0000
++++ b/src/ubarcodes.pas	2026-12-24 14:47:05.760206739 +0000
+@@ -5,7 +5,7 @@
+ interface
+ 
+ uses
+-  Classes, SysUtils, Controls, LResources, Graphics, Types,
++  Classes, SysUtils, Vcl.Controls, Vcl.Graphics, Types,
+   zint, udrawers;
+ 
+ type 
+@@ -73,6 +73,7 @@
+     FSymbolHeight: Integer;
+     FMinSymbolHeight: Integer;
+     FWhitespaceWidth: Integer;
++    function IsSizeStored: Boolean;
+     procedure SetBackgroundColor(const AValue: TColor);
+     procedure SetBearerBarMode(const AValue: TBarcodeBearerBarMode);
+     procedure SetForegroundColor(const AValue: TColor);
+@@ -84,9 +85,12 @@
+     procedure SetSymbolHeight(const AValue: Integer);
+   protected
+     FIsPainting: Integer;
+-    procedure DoOnResize; override;
++    procedure Resize; override;
++    function CanAutoSize(var NewWidth, NewHeight: Integer): Boolean; override;
+     procedure GenerateAndInvalidate;
+-    class function GetControlClassDefaultSize: TSize; override;
++    procedure CalculatePreferredSize(var {%H-}PreferredWidth, {%H-}PreferredHeight: Integer;
++      {%H-}WithThemeSpace: Boolean); virtual;
++    class function GetControlClassDefaultSize: TSize; virtual;
+     procedure InitSymbol(ASymbology: Integer); virtual;
+     procedure IntfPaintOnCanvas(const aTargetCanvas: TCanvas; const aRect: TRect); virtual;
+     procedure Paint; override;
+@@ -98,33 +102,34 @@
+     property Margin: Integer read FMargin write SetMargin default 4;
+     property MinSymbolHeight: Integer read FMinSymbolHeight write SetMinSymbolHeight default 0;
+     property RecommendedSymbolSize: Boolean read FRecommendedSymbolSize write SetRecommendedSymbolSize default true;
+-    property Scale: Integer read FScale write SetScale default 0;
+-    property WhitespaceWidth: Integer read FWhitespaceWidth write SetWhitespaceWidth default 4;
+-    property SymbolHeight: Integer read FSymbolHeight write SetSymbolHeight default 0;
++    property Scale: Integer read FScale write SetScale stored IsSizeStored default 0;
++    property WhitespaceWidth: Integer read FWhitespaceWidth write SetWhitespaceWidth stored IsSizeStored default 4;
++    property SymbolHeight: Integer read FSymbolHeight write SetSymbolHeight stored IsSizeStored default 0;
+   public
+     constructor Create(AOwner: TComponent); override;
+     destructor Destroy; override;
++    procedure AfterConstruction; override;
+     procedure CopyToClipboard;
+     procedure Generate; virtual; abstract;
+     procedure PaintOnCanvas(const aTargetCanvas: TCanvas; const aRect: TRect); virtual;
+     procedure SaveToEpsFile(const AFileName: String);
+     procedure SaveToEpsStream(const {%H-}AStream: TStream); virtual;
+-    procedure SaveToFile(const AFileName: String; AImageClass: TFPImageBitmapClass = nil;
++    procedure SaveToFile(const AFileName: String; AImageClass: TGraphicClass = nil;
+       AWidth: Integer = -1; AHeight: Integer = -1); 
+-    procedure SaveToStream(const AStream: TStream; AImageClass: TFPImageBitmapClass = nil;
++    procedure SaveToStream(const AStream: TStream; AImageClass: TGraphicClass = nil;
+       AWidth: Integer = -1; AHeight: Integer = -1); virtual;
+     procedure SaveToSvgFile(const AFileName: String); 
+     procedure SaveToSvgStream(const AStream: TStream); virtual;
+     property ErrorString: String read FLastErrorString;
+   published
+     property Align;
+-    property BorderSpacing;
+     property Color default clWhite;
+     property Constraints;
+     property ParentColor;
+-    property OnPaint;
++    property ParentShowHint;
++    property ShowHint;
++    property Visible;
+     property OnResize;
+-    property OnShowHint;
+     property OnClick;
+     property OnDblClick;
+     property OnMouseDown;
+@@ -133,14 +138,6 @@
+     property OnMouseEnter;
+     property OnMouseLeave;
+     property OnMouseWheel;
+-    property OnMouseWheelDown;
+-    property OnMouseWheelUp;
+-    property OnDragDrop;
+-    property OnDragOver;
+-    property OnEndDock;
+-    property OnEndDrag;
+-    property OnStartDock;
+-    property OnStartDrag;
+   end;
+   
+   { TLazBarcodeCustomText }
+@@ -169,7 +166,7 @@
+     FBarcodeType: TBarcodeType;
+     FErrorCode: Integer;
+     FValidBarcodeTypes: TBarcodeTypes;
+-    procedure FontChanged(Sender: TObject); override;
++    procedure FontChanged; override;
+     procedure InitSymbol(ASymbology: Integer); override;
+     function InternalGenerate: Integer; virtual; 
+     procedure IntfPaintOnCanvas(const aTargetCanvas: TCanvas; const aRect: TRect); override;  
+@@ -227,7 +224,7 @@
+     procedure PaintOnCanvas(const ACanvas: TCanvas; const ARect: TRect); override;
+ 
+     procedure SaveToEpsStream(const AStream: TStream); override;
+-    procedure SaveToStream(const AStream: TStream; AImageClass: TFPImageBitmapClass = nil;
++    procedure SaveToStream(const AStream: TStream; AImageClass: TGraphicClass = nil;
+       AWidth: Integer = -1; AHeight: Integer = -1); override;
+     procedure SaveToSvgStream(const AStream: TStream); override;
+   published
+@@ -644,37 +641,29 @@
+   end;
+ 
+ 
+-procedure Register;
+-
+ implementation
+ 
+-{$R lazbarcodes_icons.res}
+-
+ uses
+-  lconvencoding, clipbrd, propedits,
++  Vcl.Clipbrd, Vcl.Forms, Vcl.Imaging.pngimage,
+   lbc_basic, lbc_helper, lbc_render, lbc_svg, 
+   lbc_code, lbc_code128, lbc_2of5, lbc_upcean, lbc_plessey, lbc_telepen, 
+   lbc_medical, lbc_postal, lbc_auspost, 
+   lbc_pdf417, lbc_datamatrix, lbc_qr, lbc_aztec, lbc_maxicode;
+ 
+-procedure Register;
++{ LConvEncoding of LazUtils has this function too. A character that Latin-1 does not have
++  becomes a question mark. }
++function UTF8ToISO_8859_1(const S: String): String;
++var
++  u: UnicodeString;
++  i: Integer;
+ begin
+-  RegisterComponents('Laz Barcodes', [
+-    // 1D barcodes
+-    TBarcodeC11, TBarcodeC128, TBarcode2of5, TBarcode3of9, TBarcodeEAN,
+-    TBarcodeChannelCode, TBarcodePlessey, TBarcodeTelepen, 
+-    TBarcodeMedical, TBarcodePostal,
+-    
+-    // 2D barcodes
+-    TBarcodeQR, TBarcodeMicroQR, 
+-    TBarcodeAztec, TBarcodeAztecRune,
+-    TBarcodeDataMatrix,
+-    TBarcodePDF417,
+-    TBarcodeMaxicode
+-  ]);
+-  
+-  RegisterPropertyEditor(TypeInfo(TCaption), TLazBarcodeCustomText, 'Text', TCaptionPropertyEditor);
+-  RegisterPropertyToSkip(TLazBarcodeCustomBase, 'StrictSize', 'Deprecated', '');
++  u := UTF8Decode(S);
++  SetLength(Result, Length(u));
++  for i := 1 to Length(u) do
++    if Ord(u[i]) < 256 then
++      Result[i] := Chr(Ord(u[i]))
++    else
++      Result[i] := '?';
+ end;
+ 
+ function ColorToChars(AColor: TColor): TColorChars;
+@@ -701,7 +690,7 @@
+ 
+ function InchToPixels(AValue: Double): Integer;
+ begin
+-  Result := round(AValue * ScreenInfo.PixelsPerInchX);
++  Result := round(AValue * Screen.PixelsPerInch);
+ end;
+ 
+ function MillimetersToInch(AValue: Double): Double;
+@@ -711,7 +700,7 @@
+ 
+ function MillimetersToPixels(AValue: Double): Integer;
+ begin
+-  Result := round(MillimetersToInch(AValue) * ScreenInfo.PixelsPerInchX);
++  Result := round(MillimetersToInch(AValue) * Screen.PixelsPerInch);
+ end;
+ 
+ function GetSymbology(ABarcodeType: TBarcodeType): Integer;
+@@ -835,7 +824,7 @@
+   inherited Create(AOwner);
+   
+   with GetControlClassDefaultSize do
+-    SetInitialBounds(0, 0, CX, CY);
++    SetBounds(0, 0, CX, CY);
+   
+   Color := clWhite;
+   FBackgroundColor := clWhite;
+@@ -856,27 +845,45 @@
+   inherited Destroy;
+ end;
+ 
++{ The descendants set the text and the type in their constructors. }
++procedure TLazBarcodeCustomBase.AfterConstruction;
++begin
++  inherited;
++  Generate;
++end;
++
+ procedure TLazBarcodeCustomBase.CopyToClipboard;
+ var
+-  stream: TStream;
++  stream: TBytesStream;
+ begin
+-  stream := TMemoryStream.Create;
++  stream := TBytesStream.Create;
+   try
+-    SaveToStream(stream);
+-    stream.Position := 0;
+-    Clipboard.AddFormat(CF_BITMAP, stream);
++    SaveToStream(stream, TPngImage);
++    Clipboard.SetPicture(Copy(stream.Bytes, 0, stream.Size));
+   finally
+     stream.Free;
+   end;
+ end;
+ 
+-procedure TLazBarcodeCustomBase.DoOnResize;
++procedure TLazBarcodeCustomBase.Resize;
+ begin
+   inherited; 
+ //  if (FScale = 0) or (FSymbolheight = 0) then     // no display at designtime with this
+     Generate;
+ end;
+ 
++function TLazBarcodeCustomBase.CanAutoSize(var NewWidth, NewHeight: Integer): Boolean;
++begin
++  CalculatePreferredSize(NewWidth, NewHeight, true);
++  Result := true;
++end;
++
++procedure TLazBarcodeCustomBase.CalculatePreferredSize(
++  var PreferredWidth, PreferredHeight: Integer; WithThemeSpace: Boolean);
++begin
++  // Descendants set the size.
++end;
++
+ procedure TLazBarcodeCustomBase.GenerateAndInvalidate;
+ begin
+   FLastErrorString := '';
+@@ -943,7 +950,6 @@
+   end;
+   
+ begin
+-  if not aTargetCanvas.HandleAllocated then exit;
+   if not Assigned(FSymbol) then begin
+     ClearBackground;
+     exit;
+@@ -976,12 +982,12 @@
+     ClearBackground;
+     aTargetCanvas.Brush.Color:=FForegroundColor;
+     while Assigned(Line) do begin
+-      aTargetCanvas.FillRect( 
++      aTargetCanvas.FillRect(Rect(
+         round(Line^.x)+baseX, //aRect.Left,
+         round(Line^.y)+baseY, //aRect.Top,
+         round(Line^.x+Line^.width)+baseX, //aRect.Left,
+         round(Line^.y+Line^.length)+baseY  //aRect.Top
+-      );
++      ));
+       Line:=Line^.next;
+     end;
+   end;
+@@ -1012,7 +1018,7 @@
+ end;
+ 
+ procedure TLazBarcodeCustomBase.SaveToFile(const AFileName: String;
+-  AImageClass: TFPImageBitmapClass = nil;
++  AImageClass: TGraphicClass = nil;
+   AWidth: Integer = -1; AHeight: Integer = -1);
+ var
+   stream: TStream;
+@@ -1042,24 +1048,40 @@
+   // to be done (is overriden by TSimpleBarcode)
+ end;
+ 
++{ Only a bitmap has a canvas. Other kinds of pictures take the pixels from it. }
++procedure SaveBitmap(ABitmap: TBitmap; AImageClass: TGraphicClass; AStream: TStream);
++var
++  image: TGraphic;
++begin
++  if (AImageClass = nil) or (AImageClass = TBitmap) then
++  begin
++    ABitmap.SaveToStream(AStream);
++    exit;
++  end;
++  image := AImageClass.Create;
++  try
++    image.Assign(ABitmap);
++    image.SaveToStream(AStream);
++  finally
++    image.Free;
++  end;
++end;
++
+ procedure TLazBarcodeCustomBase.SaveToStream(const AStream: TStream;
+-  AImageClass: TFPImageBitmapClass = nil;
++  AImageClass: TGraphicClass = nil;
+   AWidth: Integer = -1; AHeight: Integer = -1);
+ var
+-  bmp: TFPImageBitmap;
++  bmp: TBitmap;
+ begin
+-  if AImageClass = nil then
+-    bmp := TBitmap.Create
+-  else
+-    bmp := AImageClass.Create;
++  bmp := TBitmap.Create;
+   if AWidth = -1 then AWidth := Width;
+   if AHeight = -1 then AHeight := Height;
+   try
+     bmp.SetSize(AWidth, AHeight);
+     bmp.Canvas.Brush.Color := clWhite;
+-    bmp.Canvas.FillRect(0, 0, bmp.Width, bmp.Height);
++    bmp.Canvas.FillRect(Rect(0, 0, bmp.Width, bmp.Height));
+     PaintOnCanvas(bmp.Canvas, Rect(0, 0, bmp.Width, bmp.Height));
+-    bmp.SaveToStream(AStream);
++    SaveBitmap(bmp, AImageClass, AStream);
+   finally
+     bmp.Free;
+   end;
+@@ -1082,6 +1104,13 @@
+   svg_plot(AStream, FSymbol);
+ end;
+ 
++{ With RecommendedSymbolSize the sizes follow from the type. Reading one of them from a form
++  file would turn that property off. }
++function TLazBarcodeCustomBase.IsSizeStored: Boolean;
++begin
++  Result := not FRecommendedSymbolSize;
++end;
++
+ procedure TLazBarcodeCustomBase.SetBackgroundColor(const AValue: TColor);
+ begin
+   if FBackgroundColor<>AValue then begin
+@@ -1172,7 +1201,6 @@
+ 
+ procedure TLazBarcodeCustomBase.UpdateAutoSize;
+ begin
+-  InvalidatePreferredSize;
+   AdjustSize;
+ end;
+ 
+@@ -1223,8 +1251,9 @@
+   inherited;
+ end;
+ 
+-procedure TCustomBarcode.FontChanged(Sender: TObject);
++procedure TCustomBarcode.FontChanged;
+ begin
++  inherited;
+   GenerateAndInvalidate;
+ end;
+ 
+@@ -1283,8 +1312,6 @@
+   // Draw the symbol's human-readable text, if requested.
+   if FShowHumanReadableText then begin
+     aTargetCanvas.Font.Assign(Font);
+-    if aTargetCanvas.Font.Size = 0 then
+-      aTargetcanvas.Font.Height := GetFontData(aTargetCanvas.Font.Handle).Height;
+     aTargetCanvas.Font.Color := FForegroundColor;
+     aTargetCanvas.Brush.Style := bsClear;
+     str := FSymbol^.rendered^.strings;
+@@ -1403,37 +1430,26 @@
+ var
+   line: PZintRenderLine;
+   str: PZintRenderString;
+-  fd: TFontData;
+ begin
+   // Prepare drawer
+   if FBackgroundColor = clDefault then
+-    ADrawer.BackColor := GetDefaultColor(dctBrush)
++    ADrawer.BackColor := ColorToRGB(clWindow)
+   else
+     ADrawer.BackColor := ColorToRGB(FBackgroundColor);
+   
+   if FForegroundColor = clDefault then
+-    ADrawer.BarColor := GetDefaultColor(dctFont)
++    ADrawer.BarColor := ColorToRGB(clWindowText)
+   else
+     ADrawer.BarColor := ColorToRGB(FForegroundColor);
+   
+-  if Font.Color = clDefault then
+-    ADrawer.TextColor := GetDefaultColor(dctFont)
++  // The system color is light in dark mode, where the background stays white.
++  if (Font.Color = clDefault) or (Font.Color = clWindowText) then
++    ADrawer.TextColor := ADrawer.BarColor
+   else
+     ADrawer.TextColor := ColorToRGB(Font.Color);
+ 
+   ADrawer.FontName := Font.Name;
+   ADrawer.FontSize := Font.Size;
+-  if (Font.Name = 'default') or (Font.Size = 0) then
+-  begin
+-    fd := GetFontData(Font.Reference.Handle);
+-    if Font.Name = 'default' then
+-      ADrawer.FontName := fd.Name;
+-    if Font.Size = 0 then
+-    begin
+-      ADrawer.FontSize := fd.Height * 72 div Font.PixelsPerInch;
+-      if ADrawer.FontSize < 0 then ADrawer.FontSize := -ADrawer.FontSize;
+-    end;
+-  end;
+   ADrawer.FontStyle := Font.Style;
+   
+   // Start drawing, clear background 
+@@ -1493,7 +1509,6 @@
+   bmp := TBitmap.Create;
+   try
+     bmp.SetSize(1, 1);
+-    bmp.Canvas.Pixels[0, 0] := clWhite;  // get the handle
+     bmp.Canvas.Font.Assign(Font);
+     extent := bmp.Canvas.TextExtent(AText);
+     AWidth := extent.CX;
+@@ -1537,19 +1552,19 @@
+   end;
+ end;
+ 
+-{ Paints the barcode on the control's canvas. Draws to an intermediate bitmap
+-  first which is then centered on the control. }
++{ Paints the barcode at the center of the control. There is no bitmap in between, which would
++  be blurred on a Retina display. }
+ procedure TSimpleBarcode.Paint;
+ var
+-  bmp: TBitmap;
+-  w, h: Integer;
+-  ts: TTextstyle;
++  w, h, x, y: Integer;
++  r: TRect;
++  s: String;
+ begin
+   if Color = clDefault then
+-    Canvas.Brush.Color := GetDefaultColor(dctBrush)
++    Canvas.Brush.Color := ColorToRGB(clWindow)
+   else
+     Canvas.Brush.Color := ColorToRGB(Color);
+-  Canvas.FillRect(0, 0, ClientWidth, ClientHeight);
++  Canvas.FillRect(ClientRect);
+   
+   if (FSymbol = nil) or (FText = '') then
+     exit;
+@@ -1559,27 +1574,19 @@
+    
+   if (FErrorCode > 2) then
+   begin
+-    ts := Canvas.TextStyle;
+-    ts.Alignment := taCenter;
+-    ts.Layout := tlCenter;
+-    ts.Wordbreak := true;
+-    ts.SingleLine := false;
+     Canvas.Font.Assign(Font);
+-    Canvas.TextRect(ClientRect, 0, 0, 'Error: ' + LineEnding + ErrorString, ts);
++    r := ClientRect;
++    s := 'Error: ' + LineEnding + ErrorString;
++    Canvas.TextRect(r, s, [tfCenter, tfVerticalCenter, tfWordBreak]);
+     exit;
+   end;
+     
+   w := round(FSymbol^.Rendered^.Exact_Width);
+   h := round(FSymbol^.Rendered^.Exact_Height);
+   
+-  bmp := TBitmap.Create;
+-  try
+-    bmp.SetSize(w, h);
+-    IntfPaintOnCanvas(bmp.Canvas, Rect(0, 0, w, h));
+-    Canvas.Draw((ClientWidth - w) div 2, (ClientHeight - h) div 2, bmp);
+-  finally
+-    bmp.Free;
+-  end;
++  x := (ClientWidth - w) div 2;
++  y := (ClientHeight - h) div 2;
++  IntfPaintOnCanvas(Canvas, Rect(x, y, x + w, y + h));
+ end;
+ 
+ procedure TSimpleBarCode.PaintOnCanvas(const ACanvas: TCanvas; const ARect: TRect);
+@@ -1787,7 +1794,7 @@
+   if (FSymbol^.rendered = nil) then
+     Render(ClientWidth, ClientHeight);
+   
+-  factor := 72.0 / ScreenInfo.PixelsPerInchX;   // Conversion from pixels to pts
++  factor := 72.0 / Screen.PixelsPerInch;   // Conversion from pixels to pts
+   w := FSymbol^.rendered^.exact_width * factor; // Barcode width in pt
+   h := FSymbol^.rendered^.exact_height * factor;// Barcode height in pt
+   
+@@ -1801,15 +1808,15 @@
+ end;
+ 
+ { Renders the barcode and saves it as a graphic image to the specified stream.
+-  AImageClass is the image class to be created, e.g. TPortableNetworkGraphic
++  AImageClass is the image class to be created, e.g. TPngImage
+   (default, if omitted: TBitmap)
+   AWidth and AHeight set the size of the bitmap which is assumed to be equal
+   to the size of the rendered barcode if omitted. }
+ procedure TSimpleBarcode.SaveToStream(const AStream: TStream; 
+-  AImageClass: TFPImageBitmapClass = nil;
++  AImageClass: TGraphicClass = nil;
+   AWidth: Integer = -1; AHeight: Integer = -1);
+ var
+-  img: TFPImageBitmap;
++  img: TBitmap;
+ begin 
+   if FSymbol^.rendered = nil then
+     Render(ClientWidth, ClientHeight);
+@@ -1819,16 +1826,13 @@
+   if AHeight = -1 then 
+     AHeight := round(FSymbol^.Rendered^.Exact_Height);
+ 
+-  if AImageClass = nil then
+-    img := TBitmap.Create
+-  else
+-    img := AImageClass.Create;  
++  img := TBitmap.Create;
+   try
+     img.SetSize(AWidth, AHeight);
+     img.Canvas.Brush.Color := clWhite;
+-    img.Canvas.FillRect(0, 0, img.Width, img.Height);
++    img.Canvas.FillRect(Rect(0, 0, img.Width, img.Height));
+     PaintOnCanvas(img.Canvas, Rect(0, 0, img.Width, img.Height));
+-    img.SaveToStream(AStream);
++    SaveBitmap(img, AImageClass, AStream);
+   finally
+     img.Free;
+   end;
+@@ -1845,7 +1849,7 @@
+   if (FSymbol^.rendered = nil) then
+     Render(ClientWidth, ClientHeight);
+   
+-  factor := 25.4 / ScreenInfo.PixelsPerInchX;  // Conversion from pixels to mm
++  factor := 25.4 / Screen.PixelsPerInch;  // Conversion from pixels to mm
+   w := FSymbol^.rendered^.exact_width * factor;    // Barcode width in mm
+   h := FSymbol^.rendered^.exact_height * factor;   // Barcode height in mm
+   
+@@ -2890,7 +2894,7 @@
+     bctKIX, bctRM4SCC:
+       begin
+         // from lbc_render.pas
+-        FScale := (ScreenInfo.PixelsPerInchY div 2) div 22;  // 22 bars per inch
++        FScale := (Screen.PixelsPerInch div 2) div 22;  // 22 bars per inch
+         FSymbolHeight := MillimetersToPixels(5.22);
+       end;
+     bctJapanPost:
+@@ -3359,12 +3363,12 @@
+ begin
+   // Prepare drawer
+   if FBackgroundColor = clDefault then
+-    ADrawer.BackColor := GetDefaultColor(dctBrush)
++    ADrawer.BackColor := ColorToRGB(clWindow)
+   else
+     ADrawer.BackColor := ColorToRGB(FBackgroundColor);
+   
+   if FForegroundColor = clDefault then
+-    ADrawer.BarColor := GetDefaultColor(dctFont)
++    ADrawer.BarColor := ColorToRGB(clWindowText)
+   else
+     ADrawer.BarColor := ColorToRGB(FForegroundColor);
+   
+@@ -3383,14 +3387,14 @@
+   begin
+     rInner := ring^.radius - ring^.line_width/2;
+     rOuter := ring^.radius + ring^.line_width/2;
+-    ADrawer.DrawRing(ring^.x, ring^.y, rOuter, rInner);
++    ADrawer.DrawRing(AFactor * ring^.x, AFactor * ring^.y, AFactor * rOuter, AFactor * rInner);
+     ring := ring^.Next;
+   end;
+   
+   // Draw the hexagons
+   hexagon := FSymbol^.Rendered^.hexagons;
+   while Assigned(hexagon) do begin
+-    ADrawer.DrawHexagon(hexagon^.x, hexagon^.y, wx);
++    ADrawer.DrawHexagon(AFactor * hexagon^.x, AFactor * hexagon^.y, wx);
+     hexagon := hexagon^.Next;
+   end;
+   
+diff -ruN a/src/udrawers.pas b/src/udrawers.pas
+--- a/src/udrawers.pas	2026-12-24 14:47:05.757458899 +0000
++++ b/src/udrawers.pas	2026-12-24 14:47:05.759607058 +0000
+@@ -5,7 +5,7 @@
+ interface
+ 
+ uses
+-  Classes, SysUtils, Graphics, Forms;
++  Classes, SysUtils, Types, Vcl.Graphics;
+ 
+ type
+   
+@@ -161,7 +161,7 @@
+   
+   FBarColor := clBlack;
+   FTextColor := clBlack;
+-  FFontName := Screen.MenuFont.Name;
++  FFontName := DefaultFontName;
+   FFontSize := 10; 
+   FFontStyle := [];
+ end;
+@@ -188,7 +188,7 @@
+   FCanvas.Pen.Style := psClear;
+   FCanvas.Brush.Color := FBackColor;
+   FCanvas.Brush.Style := bsSolid;
+-  FCanvas.FillRect(round(FLeft), round(FTop), round(FLeft + FWidth), round(FTop + FHeight));
++  FCanvas.FillRect(Rect(round(FLeft), round(FTop), round(FLeft + FWidth), round(FTop + FHeight)));
+ end;
+ 
+ procedure TCanvasBarcodeDrawer.EndDrawing;
+@@ -200,7 +200,7 @@
+ begin
+   FCanvas.Brush.Color := FBarColor;
+   FCanvas.Brush.Style := bsSolid;
+-  FCanvas.FillRect(round(FLeft + x1), round(FTop + y1), round(FLeft + x2), round(FTop + y2));
++  FCanvas.FillRect(Rect(round(FLeft + x1), round(FTop + y1), round(FLeft + x2), round(FTop + y2)));
+ end;
+ 
+ procedure TCanvasBarcodeDrawer.DrawCenteredText(x, y: double; const AText: String);
+@@ -289,6 +289,14 @@
+ { TSvgBarcodeDrawer 
+   Units are millimeters. }
+ 
++function XmlText(const S: String): String;
++begin
++  Result := StringReplace(S, '&', '&amp;', [rfReplaceAll]);
++  Result := StringReplace(Result, '<', '&lt;', [rfReplaceAll]);
++  Result := StringReplace(Result, '>', '&gt;', [rfReplaceAll]);
++  Result := StringReplace(Result, '"', '&quot;', [rfReplaceAll]);
++end;
++
+ procedure TSvgBarcodeDrawer.BeginDrawing;
+ begin
+   // svg header
+@@ -299,13 +307,13 @@
+     '<!DOCTYPE svg PUBLIC "-//W3C/DTD SVG 1.1/EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">'
+   );
+   FList.Add(Format(
+-    '<svg width="%.3fmm" height="%.3fmm" version="1.1" xmlns="http://www.w3.org/2000/svg">', [
+-      FWidth, FHeight], 
++    '<svg width="%.3fmm" height="%.3fmm" viewBox="0 0 %.3f %.3f" version="1.1" xmlns="http://www.w3.org/2000/svg">', [
++      FWidth, FHeight, FWidth, FHeight], 
+       FFormatSettings
+   ));
+     
+   if FTitle <> '' then 
+-    FList.Add('  <desc>%s</desc>', [FTitle])
++    FList.Add('  <desc>%s</desc>', [XmlText(FTitle)])
+   else
+     FList.Add('  <desc>Symbol generated by LazBarcodes</desc>');
+   
+@@ -327,20 +335,23 @@
+ procedure TSvgBarcodeDrawer.DrawBar(x1, y1, x2, y2: Double);
+ begin
+   FList.Add(Format(
+-    '    <rect x="%.3fmm" y="%.3fmm" width="%.3fmm" height="%.3fmm" fill="#%s" />', [
++    '    <rect x="%.3f" y="%.3f" width="%.3f" height="%.3f" fill="#%s" />', [
+     FLeft + x1, FTop + y1, x2-x1, y2-y1, SvgColor(FBarColor)],
+     FFormatSettings
+   ));
+ end;
+ 
+ procedure TSvgBarcodeDrawer.DrawCenteredText(x, y: Double; const AText: String);
++var
++  size: Double;
+ begin
+   // Move the text start point by a font height because svg vertical position 
+   // refers to the font baseline while LCL refers to the top.
+-  y := y + FFontSize / 72 * 25.4;  // Convert Fontsize (pts) to mm
++  size := FFontSize / 72 * 25.4;  // Convert Fontsize (pts) to mm
++  y := y + size;
+   FList.Add(Format(
+-    '    <text x="%.3fmm" y="%.3fmm" text-anchor="middle" font-family="%s" font-size="%.1fpt" fill="#%s">%s</text>', [
+-    FLeft + x, FTop + y, FFontName, 1.0*FFontSize, SvgColor(FTextColor), AText],
++    '    <text x="%.3f" y="%.3f" text-anchor="middle" font-family="%s" font-size="%.3f" fill="#%s">%s</text>', [
++    FLeft + x, FTop + y, XmlText(FFontName), size, SvgColor(FTextColor), XmlText(AText)],
+     FFormatSettings
+   ));
+ end;
+@@ -359,7 +370,7 @@
+   end;
+   
+   FList.Add(Format(
+-    '    <polygon fill="%s" points="%.3fmm,%.3fmm %.3fmm,%.3fmm %.3fmm,%.3fmm %.3fmm,%.3fmm %.3fmm,%.3fmm %.3fmm,%.3fmm" />', 
++    '    <polygon fill="#%s" points="%.3f,%.3f %.3f,%.3f %.3f,%.3f %.3f,%.3f %.3f,%.3f %.3f,%.3f" />', 
+     [SvgColor(FBarColor), P[0].X, P[0].Y, P[1].X, P[1].Y, P[2].X, P[2].Y, P[3].X, P[3].Y, P[4].X, P[4].Y, P[5].X, P[5].Y],
+     FFormatSettings
+   ));
+@@ -368,7 +379,7 @@
+ procedure TSvgBarcodeDrawer.DrawRing(x, y, rOuter, rInner: Double); 
+ begin
+   FList.Add(Format(
+-    '    <circle cx="%.3fmm" cy="%.3fmm" r="%.3fmm" stroke-width="%.3fmm" stroke="%s" fill="none" />', [
++    '    <circle cx="%.3f" cy="%.3f" r="%.3f" stroke-width="%.3f" stroke="#%s" fill="none" />', [
+     FLeft + x, FTop + y, (rOuter + rInner)/2, abs(rOuter - rInner), SvgColor(FBarColor)],
+     FFormatSettings
+   ));
+@@ -444,6 +455,13 @@
+     [(x1 + x2) / 2, FHeight-y1, FHeight-y2, abs(x2 - x1)], FFormatSettings));
+ end;
+ 
++function PostScriptText(const S: String): String;
++begin
++  Result := StringReplace(S, '\', '\\', [rfReplaceAll]);
++  Result := StringReplace(Result, '(', '\(', [rfReplaceAll]);
++  Result := StringReplace(Result, ')', '\)', [rfReplaceAll]);
++end;
++
+ procedure TEpsBarcodeDrawer.DrawCenteredText(x, y: Double; const AText: String);
+ var
+   cR, cG, cB: Double;
+@@ -456,7 +474,7 @@
+   end;
+   
+   FList.Add(Format('%.2f %.2f moveto', [x, FHeight-y], FFormatSettings));
+-  FList.Add(Format('(%s) dup stringwidth pop 2 div neg -%.2f rmoveto show', [AText, 1.0*FFontSize], FFormatSettings));
++  FList.Add(Format('(%s) dup stringwidth pop 2 div neg -%.2f rmoveto show', [PostScriptText(AText), 1.0*FFontSize], FFormatSettings));
+ end;
+ 
+ procedure TEpsBarcodeDrawer.DrawHexagon(x, y, wx: Double);
+@@ -465,6 +483,7 @@
+   i: Integer;
+   cR, cG, cB: Double;
+ begin
++  y := FHeight - y;  // The origin is at the bottom.
+   for i := 0 to 5 do
+   begin
+     P[i].X := x + HEXAGON[i].X * wx;
+@@ -506,8 +525,8 @@
+   end;
+   
+   FList.Add(Format(
+-    '%.2f setlinewidth %.2f %.2f %.2f 0 360 arc closepath', 
+-    [abs(rOuter-rInner), x, y, (rOuter + rInner) / 2],
++    'newpath %.2f setlinewidth %.2f %.2f %.2f 0 360 arc closepath stroke', 
++    [abs(rOuter-rInner), x, FHeight - y, (rOuter + rInner) / 2],
+     FFormatSettings
+   ));
+ end;

@@ -1,0 +1,12 @@
+{
+  "name": "saaksin/lazbarcodes",
+  "license": "BSD-3-Clause",
+  "compiler": "3.2.4",
+  "units": [
+    "src",
+    "src/zint"
+  ],
+  "packages": [
+    "packages/LazBarcodes.dpk"
+  ]
+}

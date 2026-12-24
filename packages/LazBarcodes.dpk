@@ -1,0 +1,38 @@
+package LazBarcodes;
+
+{$DESCRIPTION 'LazBarcodes: barcodes and QR codes'}
+
+requires
+  rtl,
+  vcl,
+  designide;
+
+contains
+  BarcodesReg in '../design/barcodesreg.pas',
+  ubarcodes in '../src/ubarcodes.pas',
+  udrawers in '../src/udrawers.pas',
+  lbc_2of5 in '../src/zint/lbc_2of5.pas',
+  lbc_auspost in '../src/zint/lbc_auspost.pas',
+  lbc_aztec in '../src/zint/lbc_aztec.pas',
+  lbc_basic in '../src/zint/lbc_basic.pas',
+  lbc_code in '../src/zint/lbc_code.pas',
+  lbc_code128 in '../src/zint/lbc_code128.pas',
+  lbc_common in '../src/zint/lbc_common.pas',
+  lbc_datamatrix in '../src/zint/lbc_datamatrix.pas',
+  lbc_gs1 in '../src/zint/lbc_gs1.pas',
+  lbc_helper in '../src/zint/lbc_helper.pas',
+  lbc_MaxiCode in '../src/zint/lbc_maxicode.pas',
+  lbc_medical in '../src/zint/lbc_medical.pas',
+  lbc_pdf417 in '../src/zint/lbc_pdf417.pas',
+  lbc_plessey in '../src/zint/lbc_plessey.pas',
+  lbc_postal in '../src/zint/lbc_postal.pas',
+  lbc_qr in '../src/zint/lbc_qr.pas',
+  lbc_reedsolomon in '../src/zint/lbc_reedsolomon.pas',
+  lbc_render in '../src/zint/lbc_render.pas',
+  lbc_sjis in '../src/zint/lbc_sjis.pas',
+  lbc_svg in '../src/zint/lbc_svg.pas',
+  lbc_telepen in '../src/zint/lbc_telepen.pas',
+  lbc_upcean in '../src/zint/lbc_upcean.pas',
+  zint in '../src/zint/zint.pp';
+
+end.
