@@ -40,6 +40,35 @@ begin
   end;
 end;
 
+{ The millimeters of a line of SVG as tenths of a pixel. A width of 1.5875 is 1.588 on one
+  system and 1.587 on another. }
+function InPixels(const Line: string): string;
+var
+  I, First: Integer;
+  Invariant: TFormatSettings;
+begin
+  Invariant := DefaultFormatSettings;
+  Invariant.DecimalSeparator := '.';
+  Result := '';
+  I := 1;
+  while I <= Length(Line) do
+  begin
+    First := I;
+    while (I <= Length(Line)) and (Line[I] in ['0'..'9', '.']) do
+      Inc(I);
+    if Pos('.', Copy(Line, First, I - First)) > 0 then
+      Result := Result + IntToStr(Round(StrToFloat(Copy(Line, First, I - First),
+        Invariant) * 960 / 25.4))
+    else if I > First then
+      Result := Result + Copy(Line, First, I - First)
+    else
+    begin
+      Result := Result + Line[I];
+      Inc(I);
+    end;
+  end;
+end;
+
 { The shapes without the texts, whose font may change }
 function Pattern(Barcode: TLazBarcodeCustomBase): string;
 var
@@ -54,7 +83,7 @@ begin
     for I := 0 to Lines.Count - 1 do
       if (Pos('    <rect', Lines[I]) = 1) or (Pos('    <polygon', Lines[I]) = 1) or
         (Pos('    <circle', Lines[I]) = 1) then
-        Shapes := Shapes + Lines[I] + #10;
+        Shapes := Shapes + InPixels(Lines[I]) + #10;
     Result := MD5Print(MD5String(Shapes));
   finally
     Lines.Free;
@@ -183,19 +212,19 @@ begin
   Application.Initialize;
   TestAllKinds;
   TestPattern(TBarcodeQR, '안녕하세요 <Arti>',
-    'b90d4248766f42f926f68e941f28674a');
+    '1f0a1c7cb0fcf8a19732fc25956c7301');
   TestPattern(TBarcodeDataMatrix, 'Hello (Arti)',
-    '8891ab9ea1f222449e5458d9a5b74bc4');
+    '6bc58b4040e8ea7bd4381e5c6eee9338');
   TestPattern(TBarcodeAztec, 'Hello (Arti)',
-    'a0cf2d3d2f995951fa086109c98b5c97');
+    '4406a75da980d7b00b2f15ffed62499f');
   TestPattern(TBarcodePDF417, 'Hello (Arti)',
-    'e35b6089493ef6255b593a5251b5a537');
+    'a2e47d0234787b3e07e9fecece58b76e');
   TestPattern(TBarcodeMaxiCode, 'Hello (Arti)',
-    'd52a978c0756b219daf8ef656bd42913');
+    'eee8378ea73cf22e217b09a77a742ea9');
   TestPattern(TBarcodeEAN, '978123456789',
-    '031cf09905c9eec672cae98cfd62394f');
+    'd0498e4c4a9c8345bc90539d8fedd0a3');
   TestPattern(TBarcodeC128, 'Sample-Code-128',
-    '6ab0dec8955f6fe3c132f58dc37a67ae');
+    'a6e9b47d0027689eaa579d5bf86ad631');
   TestSvg;
   TestErrors;
   TestStreaming;
